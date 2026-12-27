@@ -367,7 +367,14 @@ async function startLoopbackCallbackServer(callbackPort = 0): Promise<LoopbackSe
   let resolveCallback: ((result: { code: string } | { error: string }) => void) | null = null;
   let expectedStateValue = '';
   const server = http.createServer((req, res) => {
-    const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let reqUrl: URL;
+    try {
+      reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Bad request');
+      return;
+    }
     if (reqUrl.pathname !== '/callback') {
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('Not found');
@@ -378,16 +385,21 @@ async function startLoopbackCallbackServer(callbackPort = 0): Promise<LoopbackSe
     const state = reqUrl.searchParams.get('state');
     const code = reqUrl.searchParams.get('code');
 
+    if (expectedStateValue === '' || state !== expectedStateValue) {
+      res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(CALLBACK_HTML('Invalid callback', 'State did not match this sign-in session.'));
+      return;
+    }
     if (error !== null) {
       res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
       res.end(CALLBACK_HTML('Sign-in failed', 'You can close this window and check your terminal for details.'));
       resolveCallback?.({ error: errorDescription ?? error });
       return;
     }
-    if (state !== expectedStateValue || code === null || code === '') {
+    if (code === null || code === '') {
       res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(CALLBACK_HTML('Invalid callback', 'State or authorization code did not match. Try logging in again.'));
-      resolveCallback?.({ error: 'OAuth callback state mismatch or missing authorization code.' });
+      res.end(CALLBACK_HTML('Invalid callback', 'Authorization code was missing. Try logging in again.'));
+      resolveCallback?.({ error: 'OAuth callback missing authorization code.' });
       return;
     }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });

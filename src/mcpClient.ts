@@ -36,6 +36,7 @@ export interface McpContentPart {
   text?: string;
   data?: string;
   mimeType?: string;
+  [key: string]: unknown;
 }
 
 export interface McpToolCallResult {
@@ -406,14 +407,7 @@ export class MyelinMcpClient {
     const content: McpContentPart[] = Array.isArray(rawResult.content)
       ? rawResult.content.flatMap((part) => {
           if (!isRecord(part) || typeof part.type !== 'string') return [];
-          return [
-            {
-              type: part.type,
-              ...(typeof part.text === 'string' ? { text: part.text } : {}),
-              ...(typeof part.data === 'string' ? { data: part.data } : {}),
-              ...(typeof part.mimeType === 'string' ? { mimeType: part.mimeType } : {}),
-            },
-          ];
+          return [{ ...part, type: part.type }];
         })
       : [];
 

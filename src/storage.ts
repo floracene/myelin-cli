@@ -154,9 +154,25 @@ export async function saveProfile(configDir: string, profile: StoredProfile, mak
   await saveCredentialsStore(configDir, store);
 }
 
+export async function updateExistingProfile(configDir: string, profile: StoredProfile): Promise<boolean> {
+  const store = await loadCredentialsStore(configDir);
+  if (!Object.hasOwn(store.profiles, profile.name)) return false;
+  store.profiles[profile.name] = profile;
+  await saveCredentialsStore(configDir, store);
+  return true;
+}
+
+export async function removeCatalog(configDir: string, profileName: string): Promise<void> {
+  await assertNotSymlink(configDir, 'config directory');
+  const filename = catalogFilename(profileName);
+  const path = join(configDir, filename);
+  await assertNotSymlink(path, filename);
+  await rm(path, { force: true });
+}
+
 export async function removeProfile(configDir: string, profileName: string): Promise<boolean> {
   const store = await loadCredentialsStore(configDir);
-  if (store.profiles[profileName] === undefined) return false;
+  if (!Object.hasOwn(store.profiles, profileName)) return false;
   delete store.profiles[profileName];
   if (store.defaultProfile === profileName) {
     const remaining = Object.keys(store.profiles).sort((a, b) => a.localeCompare(b));
@@ -167,20 +183,20 @@ export async function removeProfile(configDir: string, profileName: string): Pro
     }
   }
   await saveCredentialsStore(configDir, store);
-  await rm(join(configDir, catalogFilename(profileName)), { force: true });
+  await removeCatalog(configDir, profileName);
   return true;
 }
 
 export function resolveProfile(store: CredentialsStore, requestedProfile?: string): StoredProfile | null {
   if (requestedProfile !== undefined) {
     const name = normalizeProfileName(requestedProfile);
-    return store.profiles[name] ?? null;
+    return Object.hasOwn(store.profiles, name) ? (store.profiles[name] ?? null) : null;
   }
-  if (store.defaultProfile !== undefined) {
+  if (store.defaultProfile !== undefined && Object.hasOwn(store.profiles, store.defaultProfile)) {
     return store.profiles[store.defaultProfile] ?? null;
   }
   const names = Object.keys(store.profiles);
-  if (names.length === 1 && names[0] !== undefined) {
+  if (names.length === 1 && names[0] !== undefined && Object.hasOwn(store.profiles, names[0])) {
     return store.profiles[names[0]] ?? null;
   }
   return null;

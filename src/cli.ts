@@ -16,11 +16,13 @@ import {
   loadCatalog,
   loadCredentialsStore,
   normalizeProfileName,
+  removeCatalog,
   removeProfile,
   resolveProfile,
   saveCatalog,
   saveCredentialsStore,
   saveProfile,
+  updateExistingProfile,
 } from './storage.js';
 import {
   CliError,
@@ -217,7 +219,7 @@ function createMcpClient(profile: StoredProfile, configDir: string, io: CliIo): 
     ...(io.fetchImpl === undefined ? {} : { fetchImpl: io.fetchImpl }),
     supportsElicitation: io.isTTY || io.promptApproval !== undefined,
     onProfileUpdated: async (updated) => {
-      await saveProfile(configDir, updated, false);
+      await updateExistingProfile(configDir, updated);
     },
     ...(promptApproval === undefined ? {} : { onApprovalPrompt: promptApproval }),
   });
@@ -357,6 +359,7 @@ async function handleLogin(
   });
 
   await saveProfile(configDir, profile, true);
+  await removeCatalog(configDir, profile.name);
 
   const client = createMcpClient(profile, configDir, io);
   try {
@@ -401,7 +404,18 @@ async function handleSync(global: ParsedGlobalArgs, configDir: string, io: CliIo
   return 0;
 }
 
-async function handleLogout(global: ParsedGlobalArgs, configDir: string, io: CliIo): Promise<number> {
+async function handleLogout(
+  args: readonly string[],
+  global: ParsedGlobalArgs,
+  configDir: string,
+  io: CliIo,
+): Promise<number> {
+  if (args.length > 0) {
+    throw new CliError(
+      'invalid_argument',
+      `Unexpected argument "${args[0]}" for "myelin logout". Usage: myelin logout [--profile <name>]`,
+    );
+  }
   const store = await loadCredentialsStore(configDir);
   const profile = resolveProfile(store, global.profile);
   if (profile === null) {
@@ -430,7 +444,7 @@ async function handleUse(
   }
   const name = normalizeProfileName(target);
   const store = await loadCredentialsStore(configDir);
-  if (store.profiles[name] === undefined) {
+  if (!Object.hasOwn(store.profiles, name)) {
     io.stderr(`Profile "${name}" does not exist. Run "myelin profiles" to list saved profiles.\n`);
     return 1;
   }
@@ -574,7 +588,7 @@ export async function runCli(argv: readonly string[], overrides?: Partial<CliIo>
           );
           return 0;
         }
-        return await handleLogout(global, configDir, io);
+        return await handleLogout(global.rest.slice(1), global, configDir, io);
       case 'sync':
         if (global.help) {
           io.stdout(
@@ -687,7 +701,7 @@ export async function runCli(argv: readonly string[], overrides?: Partial<CliIo>
     return writeToolResult(result, global.outputMode, io);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (io.isTTY) {
+    if (io.isTTY && !argv.includes('--json')) {
       io.stderr(`Error: ${message}\n`);
     } else {
       const code = error instanceof McpClientError || error instanceof CliError ? error.code : 'cli_error';
