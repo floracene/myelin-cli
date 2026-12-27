@@ -1,0 +1,94 @@
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, test, and pack @floracene/myelin-cli without publishing to npm
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish @floracene/myelin-cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing
+        run: |
+          current="$(npm --version)"
+          if ! node -e 'const [a,b,c]=process.argv[1].split("-")[0].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$current"; then
+            npm install -g npm@11.5.1
+          fi
+          npm --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, test, and build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Check npm registry and publish @floracene/myelin-cli
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          publish_npmrc="${RUNNER_TEMP}/publish-npmrc"
+          publish_log="${RUNNER_TEMP}/publish.log"
+          trap 'rm -f "$publish_npmrc" "$publish_log"' EXIT
+
+          published="false"
+          if npm view "@floracene/myelin-cli@${version}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            published="true"
+          fi
+
+          if [ "${{ inputs.dry_run }}" = "true" ] || [ "$published" = "true" ]; then
+            npm publish --access public --dry-run --registry=https://registry.npmjs.org
+            if [ "$published" = "true" ]; then
+              echo "@floracene/myelin-cli@${version} is already published on npm; skipped publish." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Dry-run succeeded for @floracene/myelin-cli@${version}." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "${GITHUB_REF:-}" = "refs/heads/main" ]; then
+            publish_exit=0
+            if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+              umask 077
+              printf '//registry.npmjs.org/:_authToken=%s\n' "${NODE_AUTH_TOKEN}" > "$publish_npmrc"
+              NPM_CONFIG_USERCONFIG="$publish_npmrc" npm publish --access public --registry=https://registry.npmjs.org >"$publish_log" 2>&1 || publish_exit=$?
+            else
+              env -u NODE_AUTH_TOKEN npm publish --access public --registry=https://registry.npmjs.org >"$publish_log" 2>&1 || publish_exit=$?
+            fi
+            cat "$publish_log"
+            if [ "$publish_exit" -eq 0 ]; then
+              echo "Published public package @floracene/myelin-cli@${version} to npm." >> "$GITHUB_STEP_SUMMARY"
+            elif grep -Eq 'You cannot publish over the previously published versions|EPUBLISHCONFLICT' "$publish_log"; then
+              echo "@floracene/myelin-cli@${version} is already published on npm; skipped publish." >> "$GITHUB_STEP_SUMMARY"
+            else
+              exit "$publish_exit"
+            fi
+          else
+            npm publish --access public --dry-run --registry=https://registry.npmjs.org
+            echo "Dry-run succeeded on non-publish ref for @floracene/myelin-cli@${version}." >> "$GITHUB_STEP_SUMMARY"
+          fi
