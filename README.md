@@ -1,2 +1,64 @@
-# myelin-cli
-Command-line interface for Myelin over tenant MCP (@floracene/myelin-cli)
+# @floracene/myelin-cli
+
+Command-line interface for Myelin. Uses the same Clerk OAuth sign-in, permissions, and tenant MCP transport (`/__platform/mcp`) as Myelin MCP clients, without loading tool schemas into agent context up front.
+
+## Requirements
+
+- Node.js 22 or newer
+
+## Install
+
+```sh
+npm install -g @floracene/myelin-cli
+```
+
+Or run without installing:
+
+```sh
+npx @floracene/myelin-cli --help
+```
+
+## Sign in
+
+```sh
+myelin login https://my-org.floracene.com
+```
+
+This opens your browser to sign in with Clerk, saves an OAuth refresh token locally (`0600` in `~/.config/myelin/credentials.json`), and caches the commands your member permissions allow.
+
+For authorization servers without Dynamic Client Registration (for example, when using an OAuth Client ID Metadata Document URL or pre-registered public client), pass `--client-id <id>` (or set `MYELIN_OAUTH_CLIENT_ID`) and optionally `--callback-port <port>`.
+
+Manage multiple tenants with profiles:
+
+```sh
+myelin login https://my-org.floracene.com --profile my-org
+myelin use my-org
+myelin profiles
+myelin status
+myelin sync
+```
+
+## Usage
+
+Discover workflow instructions, command groups, and flags:
+
+```sh
+myelin guide
+myelin --help
+myelin sessions --help
+myelin sessions list --help
+```
+
+Run commands with flags or structured JSON input:
+
+```sh
+myelin sessions list
+myelin query sql --sql "SELECT count(*) FROM ..."
+myelin files read --session-id <uuid> --path app.yaml
+myelin files write --session-id <uuid> --input-json @changes.json
+cat payload.json | myelin datasets upload --input-json -
+```
+
+- Pass `--json` to force JSON output (automatically enabled when stdout is not a TTY).
+- Prefix any string or JSON flag value with `@path/to/file` to read its content from a local file.
+- Approval-gated commands (such as `pr merge`, `sharing share-app`, `apps start-app-build`, and `pr retry-release`) prompt interactively in a terminal and refuse non-interactive execution.
