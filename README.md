@@ -18,6 +18,15 @@ Or run without installing:
 npx @floracene/myelin-cli --help
 ```
 
+## Accept the external agent data notice
+
+Each member must accept the notice before the CLI can run commands:
+
+1. In Myelin, open **Organization settings** (the gear icon at the bottom of the left sidebar), then the **External agents** tab. If you do not have "Build in Myelin" access, open `https://<org>.floracene.com/developer` instead.
+2. Under **External agent data notice**, select the confirmation checkbox, then **Accept and continue**.
+
+If you signed in before you accepted the notice, run `myelin sync` after you accept it.
+
 ## Sign in
 
 ```sh
