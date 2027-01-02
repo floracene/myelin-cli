@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli, type CliIo } from '../src/cli.js';
 import { parseToolFamiliesFromInstructions } from '../src/mcpClient.js';
-import { authorizationServerMetadataUrl, normalizeOrigin } from '../src/oauth.js';
+import { DEFAULT_OAUTH_CLIENT_ID, authorizationServerMetadataUrl, normalizeOrigin } from '../src/oauth.js';
 import { isRecord } from '../src/types.js';
 
 interface RecordedCall {
@@ -23,6 +23,8 @@ interface RecordedCall {
 interface MockServer {
   origin: string;
   calls: RecordedCall[];
+  getRegisterCalls: () => number;
+  getLastClientId: () => string;
   setAccessToken: (token: string) => void;
   setDisclaimerRequired: (required: boolean) => void;
   setUseSse: (useSse: boolean) => void;
@@ -167,7 +169,10 @@ const SAMPLE_TOOLS = [
   },
 ];
 
-async function startMockMyelinServer(options?: { disableDcr?: boolean }): Promise<MockServer> {
+async function startMockMyelinServer(options?: {
+  disableDcr?: boolean;
+  clientIdMetadataDocumentSupported?: boolean;
+}): Promise<MockServer> {
   const calls: RecordedCall[] = [];
   let activeAccessToken = 'oat_initial_access';
   let activeRefreshToken = 'rt_initial_refresh';
@@ -176,7 +181,9 @@ async function startMockMyelinServer(options?: { disableDcr?: boolean }): Promis
   let lastChallenge = '';
   let lastRedirectUri = '';
   let lastClientId = '';
+  let registerCalls = 0;
   const disableDcr = options?.disableDcr ?? false;
+  const clientIdMetadataDocumentSupported = options?.clientIdMetadataDocumentSupported ?? false;
   const issuedState = 'signed-approval-state-123';
 
   let origin = '';
@@ -209,11 +216,13 @@ async function startMockMyelinServer(options?: { disableDcr?: boolean }): Promis
         authorization_endpoint: `${origin}/oauth/authorize`,
         token_endpoint: `${origin}/oauth/token`,
         ...(disableDcr ? {} : { registration_endpoint: `${origin}/oauth/register` }),
+        ...(clientIdMetadataDocumentSupported ? { client_id_metadata_document_supported: true } : {}),
       });
       return;
     }
 
     if (req.method === 'POST' && reqUrl.pathname === '/oauth/register') {
+      registerCalls += 1;
       const parsed: unknown = JSON.parse(rawBody);
       const uris = isRecord(parsed) && Array.isArray(parsed.redirect_uris) ? parsed.redirect_uris : [];
       lastRedirectUri = typeof uris[0] === 'string' ? uris[0] : '';
@@ -430,6 +439,8 @@ async function startMockMyelinServer(options?: { disableDcr?: boolean }): Promis
   return {
     origin,
     calls,
+    getRegisterCalls: () => registerCalls,
+    getLastClientId: () => lastClientId,
     setAccessToken: (token) => {
       activeAccessToken = token;
     },
@@ -770,6 +781,40 @@ describe('Myelin CLI', () => {
     const listRes = await run(['sessions', 'list']);
     expect(listRes.exitCode).toBe(0);
     expect(JSON.parse(listRes.stdout)).toEqual({ tool: 'list_sessions', args: {} });
+  });
+
+  it('uses the default CIMD client ID without calling DCR when the authorization server advertises CIMD', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'myelin-cli-default-cimd-'));
+    tempDirs.push(dir);
+    const run = createRunner(dir);
+
+    const noDcrServer = await startMockMyelinServer({
+      disableDcr: true,
+      clientIdMetadataDocumentSupported: true,
+    });
+    openServers.push(noDcrServer);
+
+    const loginNoDcr = await run(['login', noDcrServer.origin, '--profile', 'no-dcr']);
+    expect(loginNoDcr.exitCode).toBe(0);
+    expect(noDcrServer.getRegisterCalls()).toBe(0);
+    expect(noDcrServer.getLastClientId()).toBe(DEFAULT_OAUTH_CLIENT_ID);
+
+    const bothServer = await startMockMyelinServer({
+      disableDcr: false,
+      clientIdMetadataDocumentSupported: true,
+    });
+    openServers.push(bothServer);
+
+    const loginBoth = await run(['login', bothServer.origin, '--profile', 'both']);
+    expect(loginBoth.exitCode).toBe(0);
+    expect(bothServer.getRegisterCalls()).toBe(0);
+    expect(bothServer.getLastClientId()).toBe(DEFAULT_OAUTH_CLIENT_ID);
+
+    const customClientId = 'https://custom.example.com/oauth/client.json';
+    const loginOverride = await run(['login', bothServer.origin, '--profile', 'override', '--client-id', customClientId]);
+    expect(loginOverride.exitCode).toBe(0);
+    expect(bothServer.getRegisterCalls()).toBe(0);
+    expect(bothServer.getLastClientId()).toBe(customClientId);
   });
 
   it('parses families, enforces HTTPS on remote origins, and builds RFC 8414 discovery URLs', () => {

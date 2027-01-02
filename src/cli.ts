@@ -34,7 +34,7 @@ import {
   type StoredProfile,
 } from './types.js';
 
-export const CLI_VERSION = '0.1.1';
+export const CLI_VERSION = '0.1.2';
 
 export interface CliIo {
   stdout: (text: string) => void;
