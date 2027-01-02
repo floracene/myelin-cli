@@ -35,7 +35,7 @@ myelin login https://my-org.floracene.com
 
 This opens your browser to sign in with Clerk, saves an OAuth refresh token locally (`0600` in `~/.config/myelin/credentials.json`), and caches the commands your member permissions allow.
 
-For authorization servers without Dynamic Client Registration (for example, when using an OAuth Client ID Metadata Document URL or pre-registered public client), pass `--client-id <id>` (or set `MYELIN_OAUTH_CLIENT_ID`) and optionally `--callback-port <port>`.
+When the authorization server advertises OAuth Client ID Metadata Document support (`client_id_metadata_document_supported: true`), `myelin login` automatically uses the public metadata document `https://prod.floracene.com/.well-known/oauth-client/myelin-cli.json` without Dynamic Client Registration. To override the client ID (or for authorization servers without Client ID Metadata Document or Dynamic Client Registration support), pass `--client-id <id>` (or set `MYELIN_OAUTH_CLIENT_ID`) and optionally `--callback-port <port>`.
 
 Manage multiple tenants with profiles:
 

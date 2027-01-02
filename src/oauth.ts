@@ -7,6 +7,8 @@ const DEFAULT_SCOPES = ['user:org:read', 'offline_access'] as const;
 const DEFAULT_LOGIN_TIMEOUT_MS = 5 * 60_000;
 const EXPIRY_SKEW_MS = 60_000;
 
+export const DEFAULT_OAUTH_CLIENT_ID = 'https://prod.floracene.com/.well-known/oauth-client/myelin-cli.json';
+
 export interface ProtectedResourceMetadata {
   resource: string;
   authorizationServer: string;
@@ -17,6 +19,7 @@ export interface AuthorizationServerMetadata {
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint?: string;
+  clientIdMetadataDocumentSupported?: boolean;
 }
 
 export interface OAuthTokenSet {
@@ -181,10 +184,12 @@ export async function discoverAuthorizationServer(
   if (registrationEndpoint !== undefined) {
     assertSecureUrl(registrationEndpoint, 'OAuth registration endpoint', 'oauth_discovery_failed');
   }
+  const clientIdMetadataDocumentSupported = body.client_id_metadata_document_supported === true;
   return {
     authorizationEndpoint: body.authorization_endpoint,
     tokenEndpoint: body.token_endpoint,
     ...(registrationEndpoint === undefined ? {} : { registrationEndpoint }),
+    ...(clientIdMetadataDocumentSupported ? { clientIdMetadataDocumentSupported: true } : {}),
   };
 }
 
@@ -453,25 +458,30 @@ export async function loginWithOAuth(options: OAuthLoginOptions): Promise<Stored
   const protectedResource = await discoverProtectedResource(origin, fetchImpl);
   const authServer = await discoverAuthorizationServer(protectedResource.authorizationServer, fetchImpl);
   const explicitClientId = options.clientId?.trim() ? options.clientId.trim() : undefined;
+  const cimdClientId =
+    explicitClientId === undefined && authServer.clientIdMetadataDocumentSupported === true
+      ? DEFAULT_OAUTH_CLIENT_ID
+      : undefined;
+  const resolvedStaticClientId = explicitClientId ?? cimdClientId;
   const registrationEndpoint = authServer.registrationEndpoint;
-  if (explicitClientId === undefined && registrationEndpoint === undefined) {
+  if (resolvedStaticClientId === undefined && registrationEndpoint === undefined) {
     throw new CliError(
       'oauth_discovery_failed',
-      `Authorization server ${protectedResource.authorizationServer} does not advertise a dynamic client registration endpoint. Pass --client-id <client-id-or-metadata-url> or set MYELIN_OAUTH_CLIENT_ID.`,
+      `Authorization server ${protectedResource.authorizationServer} does not advertise Client ID Metadata Document support or a dynamic client registration endpoint. Pass --client-id <client-id-or-metadata-url> or set MYELIN_OAUTH_CLIENT_ID.`,
     );
   }
 
   const loopback = await startLoopbackCallbackServer(options.callbackPort ?? 0);
   try {
     const clientId =
-      explicitClientId !== undefined
-        ? explicitClientId
+      resolvedStaticClientId !== undefined
+        ? resolvedStaticClientId
         : registrationEndpoint !== undefined
           ? await registerDynamicClient(registrationEndpoint, loopback.redirectUri, protectedResource.scopes, fetchImpl)
           : (() => {
               throw new CliError(
                 'oauth_discovery_failed',
-                `Authorization server ${protectedResource.authorizationServer} does not advertise a dynamic client registration endpoint.`,
+                `Authorization server ${protectedResource.authorizationServer} does not advertise Client ID Metadata Document support or a dynamic client registration endpoint.`,
               );
             })();
     const { verifier, challenge } = createPkcePair();
